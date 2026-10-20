@@ -14,3 +14,9 @@ export const readMarkdownFile = (path: string) =>
   invoke<string>("read_markdown_file", { path });
 
 export const isMarkdownPath = (p: string) => /\.(md|markdown)$/i.test(p);
+
+export const writeMarkdownFile = (path: string, content: string) =>
+  invoke<void>("write_markdown_file", { path, content });
+
+/** File .md con cui è stata lanciata l'app (doppio click in Esplora risorse). */
+export const startupFiles = () => invoke<string[]>("startup_files");

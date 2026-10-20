@@ -1,36 +1,76 @@
-import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { useEffect, useRef, useState } from "react";
+import { open, ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
 import { dirname, resolve } from "@tauri-apps/api/path";
-import { listMarkdownFiles, readMarkdownFile, isMarkdownPath, type FileNode } from "./api";
+import {
+  listMarkdownFiles,
+  readMarkdownFile,
+  writeMarkdownFile,
+  startupFiles,
+  isMarkdownPath,
+  type FileNode,
+} from "./api";
 import { openTab, closeTab, moveTab, activate, resize, dropPath, parseLayout, type Layout, type Zone } from "./layout";
 import Sidebar from "./components/Sidebar";
-import Workspace, { zoneAt } from "./components/Workspace";
+import Workspace, { zoneAt, activeArticle } from "./components/Workspace";
+import FindBar from "./components/FindBar";
+import QuickOpen from "./components/QuickOpen";
+import Outline from "./components/Outline";
 
-// Sessione (cartella + schede + divisioni) salvata ad ogni modifica e ripristinata all'avvio.
-// Si salvano solo i percorsi: il contenuto si rilegge dal disco, così è sempre aggiornato.
-type Session = { root: string | null; layout: Layout };
+// Sessione salvata ad ogni modifica e ripristinata all'avvio: cartella, schede, colonne,
+// file in modifica e bozze non salvate (chiudere l'app non perde mai il lavoro).
+// Il contenuto salvato si rilegge dal disco, così è sempre aggiornato.
+type Drafts = Record<string, string>;
+type Session = { root: string | null; layout: Layout; drafts: Drafts; editing: string[] };
 
 function loadSession(): Session {
   try {
     const s = JSON.parse(localStorage.session ?? "null");
-    return { root: typeof s?.root === "string" ? s.root : null, layout: parseLayout(s?.layout) };
+    return {
+      root: typeof s?.root === "string" ? s.root : null,
+      layout: parseLayout(s?.layout),
+      drafts: s?.drafts && typeof s.drafts === "object" ? s.drafts : {},
+      editing: Array.isArray(s?.editing) ? s.editing : [],
+    };
   } catch {
-    return { root: null, layout: parseLayout(null) };
+    return { root: null, layout: parseLayout(null), drafts: {}, editing: [] };
   }
 }
 
+const WIDTHS = { Stretta: "40rem", Normale: "48rem", Larga: "64rem", Piena: "100%" } as const;
+type Width = keyof typeof WIDTHS;
+type Reader = { size: number; width: Width };
+
+function loadReader(): Reader {
+  try {
+    const r = JSON.parse(localStorage.reader ?? "null");
+    if (typeof r?.size === "number" && r.width in WIDTHS) return r;
+  } catch {}
+  return { size: 16, width: "Normale" };
+}
+
 const initial = loadSession();
+const flatten = (nodes: FileNode[]): string[] => nodes.flatMap((n) => (n.children ? flatten(n.children) : [n.path]));
+const fileName = (p: string) => p.split(/[\\/]/).pop()!;
+// slug stile GitHub, per i link interni "#titolo"
+const slug = (s: string) =>
+  s.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-");
 
 export default function App() {
   const [root, setRoot] = useState<string | null>(null);
   const [tree, setTree] = useState<FileNode[]>([]);
-  // `contents` è il buffer di ogni file aperto: quando arriverà la modalità Modifica, l'editor lavorerà qui.
-  const [contents, setContents] = useState<Record<string, string>>({});
+  const [contents, setContents] = useState<Record<string, string>>({}); // testo su disco
+  const [drafts, setDrafts] = useState<Drafts>(initial.drafts); // testo modificato, non ancora salvato
+  const [editing, setEditing] = useState<string[]>(initial.editing);
   const [layout, setLayout] = useState(initial.layout);
   const [zone, setZone] = useState<Zone | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [outline, setOutline] = useState(() => localStorage.outline === "1");
+  const [reader, setReader] = useState(loadReader);
   const [dark, setDark] = useState(() =>
     localStorage.theme
       ? localStorage.theme === "dark"
@@ -43,8 +83,17 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    localStorage.session = JSON.stringify({ root, layout } satisfies Session);
-  }, [root, layout]);
+    localStorage.session = JSON.stringify({ root, layout, drafts, editing } satisfies Session);
+  }, [root, layout, drafts, editing]);
+
+  useEffect(() => {
+    localStorage.reader = JSON.stringify(reader);
+    localStorage.outline = outline ? "1" : "0";
+  }, [reader, outline]);
+
+  const text = (p: string) => drafts[p] ?? contents[p];
+  const dirty = (p: string) => p in drafts && drafts[p] !== contents[p];
+  const focused = layout.groups[layout.focus]?.active ?? null;
 
   async function openFolder(dir: string) {
     try {
@@ -56,15 +105,13 @@ export default function App() {
     }
   }
 
-  async function loadFile(path: string) {
+  async function loadFile(path: string, quiet = false) {
     try {
-      const text = await readMarkdownFile(path);
-      setContents((c) => ({ ...c, [path]: text }));
-      return true;
+      const t = await readMarkdownFile(path);
+      setContents((c) => (c[path] === t ? c : { ...c, [path]: t }));
     } catch (e) {
-      setError(String(e));
+      if (!quiet) setError(String(e));
       setLayout((l) => dropPath(l, path));
-      return false;
     }
   }
 
@@ -75,13 +122,70 @@ export default function App() {
     loadFile(path);
   }
 
-  // Ripristino sessione: cartella + contenuto delle schede. I file spariti dal disco vengono tolti.
+  async function closeFile(group: number, path: string) {
+    const elsewhere = layout.groups.some((g, i) => i !== group && g.tabs.includes(path));
+    if (!elsewhere && dirty(path)) {
+      const ok = await ask(`"${fileName(path)}" ha modifiche non salvate. Chiuderlo e perderle?`, {
+        title: "Modifiche non salvate",
+        kind: "warning",
+      });
+      if (!ok) return;
+    }
+    setLayout((l) => closeTab(l, group, path));
+    if (elsewhere) return;
+    setDrafts(({ [path]: _, ...rest }) => rest);
+    setEditing((e) => e.filter((p) => p !== path));
+  }
+
+  async function save(path: string) {
+    if (!(path in drafts)) return;
+    try {
+      await writeMarkdownFile(path, drafts[path]);
+      setContents((c) => ({ ...c, [path]: drafts[path] }));
+      setDrafts(({ [path]: _, ...rest }) => rest);
+      setError(null);
+    } catch (e) {
+      setError(`Salvataggio non riuscito: ${e}`);
+    }
+  }
+
+  function toggleEdit(path: string) {
+    setEditing((e) => (e.includes(path) ? e.filter((p) => p !== path) : [...e, path]));
+  }
+
+  // Ripristino sessione + file passati all'avvio (doppio click su un .md in Esplora risorse).
   useEffect(() => {
     if (initial.root) openFolder(initial.root);
-    const paths = new Set(initial.layout.groups.flatMap((g) => g.tabs));
-    paths.forEach(async (p) => {
-      if (!(await loadFile(p))) setError(null); // file sparito: niente banner, sparisce e basta
-    });
+    new Set(initial.layout.groups.flatMap((g) => g.tabs)).forEach((p) => loadFile(p, true));
+    startupFiles().then((fs) => fs.forEach((f) => openFile(f)), () => {});
+    // app già aperta + doppio click su un altro .md → arriva qui (plugin single-instance)
+    const un = listen<string[]>("open-files", (e) => e.payload.forEach((f) => openFile(f)));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  // Ricarica automatica: se un file aperto cambia su disco (es. salvato da un altro editor), l'anteprima si aggiorna.
+  // Controlla le schede visibili ogni 1.5s e tutte quando la finestra torna in primo piano.
+  // ponytail: polling, non watcher. Con decine di colonne visibili o file enormi passare a un watcher Rust (crate `notify`).
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  useEffect(() => {
+    const refresh = (all: boolean) => {
+      const gs = layoutRef.current.groups;
+      const paths = all ? gs.flatMap((g) => g.tabs) : gs.map((g) => g.active).filter((p): p is string => !!p);
+      // errori ignorati: molti editor salvano con "scrivi temporaneo + rinomina", il file può mancare per un istante
+      new Set(paths).forEach((p) =>
+        readMarkdownFile(p).then((t) => setContents((c) => (c[p] === t ? c : { ...c, [p]: t })), () => {}),
+      );
+    };
+    const id = setInterval(() => refresh(false), 1500);
+    const onFocus = () => refresh(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   async function pickFolder() {
@@ -91,8 +195,14 @@ export default function App() {
 
   async function handleLink(href: string, fromPath: string, group: number) {
     if (/^(https?:|mailto:)/i.test(href)) return openUrl(href);
+    if (href.startsWith("#")) {
+      // link interno al documento → scorre fino al titolo
+      const id = slug(decodeURIComponent(href.slice(1)));
+      const hs = activeArticle(group)?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? [];
+      return [...hs].find((h) => slug(h.textContent ?? "") === id)?.scrollIntoView();
+    }
     const target = decodeURIComponent(href.split("#")[0]);
-    // link relativo ad un altro .md → aprilo nella stessa colonna; ancore e altro: ignorati
+    // link relativo ad un altro .md → aprilo nella stessa colonna; altro: ignorato
     if (isMarkdownPath(target)) {
       openFile(await resolve(await dirname(fromPath), target), { group, side: "center" });
     }
@@ -117,21 +227,29 @@ export default function App() {
     };
   }, []);
 
-  // Ctrl+W chiude la scheda attiva, come in VS Code e nei browser.
+  // Scorciatoie da tastiera, come in VS Code. Registrate ad ogni render → vedono sempre lo stato attuale.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey && e.key.toLowerCase() === "w")) return;
-      e.preventDefault();
-      setLayout((l) => {
-        const active = l.groups[l.focus].active;
-        return active ? closeTab(l, l.focus, active) : l;
-      });
+      if (!e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const zoom = (size: number) => setReader((r) => ({ ...r, size: Math.min(28, Math.max(12, size)) }));
+      if (k === "w") focused && closeFile(layout.focus, focused);
+      else if (k === "s") focused && save(focused);
+      else if (k === "p") setQuickOpen(true);
+      else if (k === "f") setFinding(true);
+      else if (k === "e") focused && toggleEdit(focused);
+      else if (k === "=" || k === "+") zoom(reader.size + 1);
+      else if (k === "-") zoom(reader.size - 1);
+      else if (k === "0") zoom(16);
+      else return;
+      e.preventDefault(); // blocca anche le scorciatoie del browser (Ctrl+P = stampa, ecc.)
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  });
 
-  const focused = layout.groups[layout.focus]?.active ?? null;
+  const btn = "rounded-md px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800";
+  const docToken = `${layout.focus}|${focused}|${focused && text(focused)}|${focused && editing.includes(focused)}`;
 
   return (
     <div className="flex h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
@@ -143,15 +261,47 @@ export default function App() {
         onSelect={(p) => openFile(p)}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-2 text-sm dark:border-zinc-800">
-          <span className="truncate text-zinc-500">{focused ?? "Nessun file aperto"}</span>
-          <button
-            onClick={() => setDark(!dark)}
-            aria-label="Cambia tema"
-            className="rounded-md px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+      <main
+        className="flex min-w-0 flex-1 flex-col overflow-hidden"
+        style={{ "--reader-size": `${reader.size}px`, "--reader-width": WIDTHS[reader.width] } as React.CSSProperties}
+      >
+        <header className="flex items-center gap-1 border-b border-zinc-200 px-4 py-2 text-sm dark:border-zinc-800">
+          <span className="mr-auto truncate text-zinc-500" title={focused ?? undefined}>
+            {focused ?? "Nessun file aperto"}
+          </span>
+          {focused && dirty(focused) && (
+            <button onClick={() => save(focused)} className={`${btn} font-medium text-sky-600`} title="Ctrl+S">
+              Salva
+            </button>
+          )}
+          {focused && (
+            <button onClick={() => toggleEdit(focused)} className={btn} title="Ctrl+E">
+              {editing.includes(focused) ? "📖 Leggi" : "✏️ Modifica"}
+            </button>
+          )}
+          <button onClick={() => setOutline(!outline)} className={btn} aria-pressed={outline}>
+            ☰ Indice
+          </button>
+          <button onClick={() => setReader({ ...reader, size: Math.max(12, reader.size - 1) })} className={btn} aria-label="Testo più piccolo" title="Ctrl+-">
+            A−
+          </button>
+          <button onClick={() => setReader({ ...reader, size: Math.min(28, reader.size + 1) })} className={btn} aria-label="Testo più grande" title="Ctrl+=">
+            A+
+          </button>
+          <select
+            value={reader.width}
+            onChange={(e) => setReader({ ...reader, width: e.target.value as Width })}
+            aria-label="Larghezza del testo"
+            className="rounded-md bg-transparent px-1 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
-            {dark ? "☀️ Light" : "🌙 Dark"}
+            {Object.keys(WIDTHS).map((w) => (
+              <option key={w} className="bg-white dark:bg-zinc-900">
+                {w}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => setDark(!dark)} aria-label="Cambia tema" className={btn}>
+            {dark ? "☀️" : "🌙"}
           </button>
         </header>
 
@@ -161,19 +311,35 @@ export default function App() {
           </div>
         )}
 
-        <Workspace
-          layout={layout}
-          contents={contents}
-          zone={zone}
-          setZone={setZone}
-          onActivate={(g, p) => setLayout((l) => activate(l, g, p))}
-          onClose={(g, p) => setLayout((l) => closeTab(l, g, p))}
-          onMove={(from, p, to) => setLayout((l) => moveTab(l, from, p, to))}
-          onResize={(i, d) => setLayout((l) => resize(l, i, d))}
-          onFocus={(g) => setLayout((l) => (l.focus === g ? l : { ...l, focus: g }))}
-          onLink={handleLink}
-        />
+        <div className="relative flex min-h-0 flex-1">
+          <Workspace
+            layout={layout}
+            text={text}
+            dirty={dirty}
+            editing={editing}
+            onEdit={(p, t) => setDrafts((d) => ({ ...d, [p]: t }))}
+            zone={zone}
+            setZone={setZone}
+            onActivate={(g, p) => setLayout((l) => activate(l, g, p))}
+            onClose={closeFile}
+            onMove={(from, p, to) => setLayout((l) => moveTab(l, from, p, to))}
+            onResize={(i, d) => setLayout((l) => resize(l, i, d))}
+            onFocus={(g) => setLayout((l) => (l.focus === g ? l : { ...l, focus: g }))}
+            onLink={handleLink}
+          />
+          {outline && <Outline root={() => activeArticle(layout.focus)} token={docToken} />}
+          {finding && <FindBar root={() => activeArticle(layout.focus)} token={docToken} onClose={() => setFinding(false)} />}
+        </div>
       </main>
+
+      {quickOpen && (
+        <QuickOpen
+          files={[...new Set([...flatten(tree), ...layout.groups.flatMap((g) => g.tabs)])]}
+          root={root}
+          onPick={(p) => openFile(p)}
+          onClose={() => setQuickOpen(false)}
+        />
+      )}
     </div>
   );
 }

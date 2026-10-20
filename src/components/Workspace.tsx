@@ -4,7 +4,10 @@ import MarkdownView from "./MarkdownView";
 
 type Props = {
   layout: Layout;
-  contents: Record<string, string>;
+  text: (path: string) => string | undefined; // bozza se in modifica, altrimenti contenuto su disco
+  dirty: (path: string) => boolean;
+  editing: string[]; // file aperti in modalità Modifica
+  onEdit: (path: string, text: string) => void;
   zone: Zone | null; // anteprima della zona di rilascio durante un trascinamento
   setZone: (z: Zone | null) => void;
   onActivate: (group: number, path: string) => void;
@@ -16,6 +19,10 @@ type Props = {
 };
 
 const fileName = (p: string) => p.split(/[\\/]/).pop()!;
+
+/** L'<article> visibile nella colonna `group` (per ricerca, indice, ancore). */
+export const activeArticle = (group: number) =>
+  document.querySelector<HTMLElement>(`[data-group="${group}"] [data-active] article`);
 
 /**
  * Zona sotto il punto (x, y): sulla barra schede → dentro il gruppo; sul contenuto,
@@ -126,9 +133,19 @@ export default function Workspace(p: Props) {
                       aria-label={`Chiudi ${fileName(path)}`}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => p.onClose(gi, path)}
-                      className={`rounded px-1 leading-none hover:bg-zinc-200 dark:hover:bg-zinc-700 ${on ? "" : "opacity-0 group-hover:opacity-100"}`}
+                      className={`w-5 rounded leading-none hover:bg-zinc-200 dark:hover:bg-zinc-700 ${
+                        on || p.dirty(path) ? "" : "opacity-0 group-hover:opacity-100"
+                      }`}
                     >
-                      ×
+                      {/* come VS Code: pallino = modifiche non salvate, × al passaggio del mouse */}
+                      {p.dirty(path) ? (
+                        <>
+                          <span className="group-hover:hidden">●</span>
+                          <span className="hidden group-hover:inline">×</span>
+                        </>
+                      ) : (
+                        "×"
+                      )}
                     </button>
                   </div>
                 );
@@ -143,15 +160,33 @@ export default function Workspace(p: Props) {
               )}
               {/* ponytail: tutte le schede restano montate (nascoste) → lo scroll di ognuna si conserva.
                   Se un giorno si aprono centinaia di file pesanti, montare solo l'attiva e salvare scrollTop. */}
-              {g.tabs.map((path) => (
-                <div key={path} hidden={path !== g.active} className="h-full overflow-y-auto">
-                  {path in p.contents ? (
-                    <MarkdownView content={p.contents[path]} onLink={(href) => p.onLink(href, path, gi)} />
-                  ) : (
+              {g.tabs.map((path) => {
+                const text = p.text(path);
+                const view =
+                  text === undefined ? (
                     <p className="p-8 text-zinc-400">Caricamento…</p>
-                  )}
-                </div>
-              ))}
+                  ) : (
+                    <MarkdownView content={text} path={path} onLink={(href) => p.onLink(href, path, gi)} />
+                  );
+                const active = path === g.active;
+                return p.editing.includes(path) && text !== undefined ? (
+                  // Modifica: sorgente a sinistra, anteprima live a destra
+                  <div key={path} hidden={!active} data-active={active || undefined} className="grid h-full grid-cols-2">
+                    <textarea
+                      value={text}
+                      onChange={(e) => p.onEdit(path, e.target.value)}
+                      spellCheck={false}
+                      aria-label={`Sorgente di ${fileName(path)}`}
+                      className="h-full resize-none border-r border-zinc-200 bg-zinc-50 p-6 font-mono text-sm leading-relaxed outline-none dark:border-zinc-800 dark:bg-zinc-900"
+                    />
+                    <div className="overflow-y-auto">{view}</div>
+                  </div>
+                ) : (
+                  <div key={path} hidden={!active} data-active={active || undefined} className="h-full overflow-y-auto">
+                    {view}
+                  </div>
+                );
+              })}
             </div>
 
             {zone?.group === gi && (

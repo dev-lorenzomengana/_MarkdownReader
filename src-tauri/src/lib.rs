@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::{fs, path::Path};
+use tauri::{Emitter, Manager};
 
 /// Nodo dell'albero file. `children: None` = file, `Some` = cartella.
 #[derive(Serialize)]
@@ -68,14 +69,45 @@ async fn read_markdown_file(path: String) -> Result<String, String> {
     fs::read_to_string(p).map_err(|e| e.to_string())
 }
 
-// ponytail: quando arriva la modalità Modifica, aggiungere qui `write_markdown_file(path, content)`.
+#[tauri::command]
+async fn write_markdown_file(path: String, content: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !is_markdown(p) {
+        return Err(format!("Non è un file Markdown: {path}"));
+    }
+    fs::write(p, content).map_err(|e| e.to_string())
+}
+
+/// File .md passati da riga di comando (doppio click in Esplora risorse → "app.exe C:\…\file.md").
+fn markdown_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter().skip(1).filter(|a| is_markdown(Path::new(a))).collect()
+}
+
+#[tauri::command]
+fn startup_files() -> Vec<String> {
+    markdown_args(std::env::args())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Deve essere il primo plugin: se l'app è già aperta, il doppio click su un .md
+        // non apre una seconda finestra ma manda il file a quella esistente.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let _ = app.emit("open-files", markdown_args(argv));
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_markdown_files, read_markdown_file])
+        .invoke_handler(tauri::generate_handler![
+            list_markdown_files,
+            read_markdown_file,
+            write_markdown_file,
+            startup_files
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -99,5 +131,11 @@ mod tests {
         assert_eq!(names, ["docs", "b.md"]); // cartella prima, .txt e cartella vuota esclusi
         assert_eq!(tree[0].children.as_ref().unwrap()[0].name, "c.MD");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn markdown_args_skips_exe_and_non_markdown() {
+        let args = ["app.exe", "C:\\a.md", "--flag", "b.txt", "C:\\c.Markdown"].map(String::from);
+        assert_eq!(markdown_args(args), ["C:\\a.md", "C:\\c.Markdown"]);
     }
 }
