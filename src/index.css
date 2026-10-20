@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* hljs mette il proprio padding/sfondo: lasciamo che sia <pre> (prose) a gestirli */
+.prose pre code.hljs {
+  display: block;
+  padding: 1rem 1.25rem;
+  border-radius: 0.375rem;
+}
