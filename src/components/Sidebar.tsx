@@ -1,44 +1,95 @@
+import { memo } from "react";
 import type { FileNode } from "../api";
+import Outline from "./Outline";
+
+export type SidebarTab = "outline" | "files";
 
 type Props = {
   root: string | null;
   tree: FileNode[];
   activePath: string | null;
+  tab: SidebarTab;
+  width: number;
+  outlineRoot: () => HTMLElement | null; // documento attivo, per l'indice
+  outlineToken: string; // cambia quando cambia il documento attivo
+  onTab: (t: SidebarTab) => void;
   onOpenFolder: () => void;
   onSelect: (path: string) => void;
 };
 
-export default function Sidebar({ root, tree, activePath, onOpenFolder, onSelect }: Props) {
+function Sidebar(p: Props) {
+  const tabBtn = (t: SidebarTab, label: string) => (
+    <button
+      onClick={() => p.onTab(t)}
+      aria-pressed={p.tab === t}
+      className={`flex-1 border-b-2 py-2 text-xs font-semibold uppercase tracking-wide ${
+        p.tab === t
+          ? "border-sky-500 text-zinc-900 dark:text-zinc-100"
+          : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="border-b border-zinc-200 p-3 dark:border-zinc-800">
-        <button
-          onClick={onOpenFolder}
-          className="w-full rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
-        >
-          Apri cartella
-        </button>
-        {root && (
-          <p className="mt-2 truncate text-xs text-zinc-500" title={root}>
-            {root}
-          </p>
-        )}
+    <aside
+      style={{ width: p.width }}
+      className="flex shrink-0 flex-col bg-zinc-50 dark:bg-zinc-900"
+    >
+      <div className="flex border-b border-zinc-200 dark:border-zinc-800">
+        {tabBtn("outline", "Indice")}
+        {tabBtn("files", "File")}
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-2 text-sm">
-        {tree.length ? (
-          <Tree nodes={tree} activePath={activePath} onSelect={onSelect} />
-        ) : (
-          <p className="p-3 text-zinc-500">
-            Apri una cartella o trascina qui file / cartelle Markdown.
-          </p>
-        )}
-      </nav>
+      {p.tab === "outline" ? (
+        <nav className="flex-1 overflow-y-auto p-2 text-sm">
+          <Outline root={p.outlineRoot} token={p.outlineToken} />
+        </nav>
+      ) : (
+        <>
+          <div className="border-b border-zinc-200 p-3 dark:border-zinc-800">
+            <button
+              onClick={p.onOpenFolder}
+              className="w-full rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+            >
+              Apri cartella
+            </button>
+            {p.root && (
+              <p className="mt-2 truncate text-xs text-zinc-500" title={p.root}>
+                {p.root}
+              </p>
+            )}
+          </div>
+          <nav className="flex-1 overflow-y-auto p-2 text-sm">
+            {p.tree.length ? (
+              <Tree nodes={p.tree} activePath={p.activePath} onSelect={p.onSelect} />
+            ) : (
+              <p className="p-3 text-zinc-500">
+                Apri una cartella o trascina qui file / cartelle Markdown.
+              </p>
+            )}
+          </nav>
+        </>
+      )}
     </aside>
   );
 }
 
-function Tree({ nodes, activePath, onSelect }: Omit<Props, "root" | "tree" | "onOpenFolder"> & { nodes: FileNode[] }) {
+// Con cartelle grandi l'albero è costoso: si ridisegna solo se cambia qualcosa di visibile.
+// ponytail: i callback sono esclusi dal confronto perché in App usano solo setter di stato (sempre validi).
+export default memo(
+  Sidebar,
+  (a, b) =>
+    a.root === b.root &&
+    a.tree === b.tree &&
+    a.activePath === b.activePath &&
+    a.tab === b.tab &&
+    a.width === b.width &&
+    a.outlineToken === b.outlineToken,
+);
+
+function Tree({ nodes, activePath, onSelect }: { nodes: FileNode[]; activePath: string | null; onSelect: (p: string) => void }) {
   return (
     <ul className="space-y-0.5">
       {nodes.map((n) => (

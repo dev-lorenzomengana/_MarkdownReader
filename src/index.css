@@ -2,6 +2,11 @@
 @plugin "@tailwindcss/typography";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* barre di scorrimento, select e controlli nativi scuri nel tema scuro */
+.dark {
+  color-scheme: dark;
+}
+
 /* hljs mette il proprio padding/sfondo: lasciamo che sia <pre> (prose) a gestirli */
 .prose pre code.hljs {
   display: block;

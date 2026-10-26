@@ -13,11 +13,10 @@ import {
   type FileNode,
 } from "./api";
 import { openTab, closeTab, moveTab, activate, resize, dropPath, parseLayout, type Layout, type Zone } from "./layout";
-import Sidebar from "./components/Sidebar";
-import Workspace, { zoneAt, activeArticle } from "./components/Workspace";
+import Sidebar, { type SidebarTab } from "./components/Sidebar";
+import Workspace, { zoneAt, activeArticle, track, DIVIDER } from "./components/Workspace";
 import FindBar from "./components/FindBar";
 import QuickOpen from "./components/QuickOpen";
-import Outline from "./components/Outline";
 
 // Sessione salvata ad ogni modifica e ripristinata all'avvio: cartella, schede, colonne,
 // file in modifica e bozze non salvate (chiudere l'app non perde mai il lavoro).
@@ -41,14 +40,16 @@ function loadSession(): Session {
 
 const WIDTHS = { Stretta: "40rem", Normale: "48rem", Larga: "64rem", Piena: "100%" } as const;
 type Width = keyof typeof WIDTHS;
-type Reader = { size: number; width: Width };
+// Preferenze di interfaccia: lettura + colonna sinistra.
+type Ui = { size: number; width: Width; sidebar: boolean; sidebarWidth: number; sidebarTab: SidebarTab };
+const defaultUi: Ui = { size: 16, width: "Normale", sidebar: true, sidebarWidth: 260, sidebarTab: "outline" };
 
-function loadReader(): Reader {
+function loadUi(): Ui {
   try {
-    const r = JSON.parse(localStorage.reader ?? "null");
-    if (typeof r?.size === "number" && r.width in WIDTHS) return r;
+    const u = { ...defaultUi, ...JSON.parse(localStorage.ui ?? "{}") };
+    if (u.width in WIDTHS) return u;
   } catch {}
-  return { size: 16, width: "Normale" };
+  return defaultUi;
 }
 
 const initial = loadSession();
@@ -69,8 +70,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
-  const [outline, setOutline] = useState(() => localStorage.outline === "1");
-  const [reader, setReader] = useState(loadReader);
+  const [ui, setUi] = useState(loadUi);
   const [dark, setDark] = useState(() =>
     localStorage.theme
       ? localStorage.theme === "dark"
@@ -87,9 +87,20 @@ export default function App() {
   }, [root, layout, drafts, editing]);
 
   useEffect(() => {
-    localStorage.reader = JSON.stringify(reader);
-    localStorage.outline = outline ? "1" : "0";
-  }, [reader, outline]);
+    localStorage.ui = JSON.stringify(ui);
+  }, [ui]);
+
+  const zoom = (size: number) => setUi((u) => ({ ...u, size: Math.min(28, Math.max(12, size)) }));
+
+  function startSidebarResize(e: React.PointerEvent) {
+    const [x0, w0] = [e.clientX, ui.sidebarWidth];
+    document.body.style.cursor = "col-resize";
+    track(
+      e,
+      (ev) => setUi((u) => ({ ...u, sidebarWidth: Math.min(600, Math.max(160, w0 + ev.clientX - x0)) })),
+      () => {},
+    );
+  }
 
   const text = (p: string) => drafts[p] ?? contents[p];
   const dirty = (p: string) => p in drafts && drafts[p] !== contents[p];
@@ -232,14 +243,14 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      const zoom = (size: number) => setReader((r) => ({ ...r, size: Math.min(28, Math.max(12, size)) }));
-      if (k === "w") focused && closeFile(layout.focus, focused);
+      if (k === "b") setUi((u) => ({ ...u, sidebar: !u.sidebar }));
+      else if (k === "w") focused && closeFile(layout.focus, focused);
       else if (k === "s") focused && save(focused);
       else if (k === "p") setQuickOpen(true);
       else if (k === "f") setFinding(true);
       else if (k === "e") focused && toggleEdit(focused);
-      else if (k === "=" || k === "+") zoom(reader.size + 1);
-      else if (k === "-") zoom(reader.size - 1);
+      else if (k === "=" || k === "+") zoom(ui.size + 1);
+      else if (k === "-") zoom(ui.size - 1);
       else if (k === "0") zoom(16);
       else return;
       e.preventDefault(); // blocca anche le scorciatoie del browser (Ctrl+P = stampa, ecc.)
@@ -253,19 +264,38 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      <Sidebar
-        root={root}
-        tree={tree}
-        activePath={focused}
-        onOpenFolder={pickFolder}
-        onSelect={(p) => openFile(p)}
-      />
+      {ui.sidebar && (
+        <>
+          <Sidebar
+            root={root}
+            tree={tree}
+            activePath={focused}
+            tab={ui.sidebarTab}
+            width={ui.sidebarWidth}
+            outlineRoot={() => activeArticle(layout.focus)}
+            outlineToken={docToken}
+            onTab={(t) => setUi((u) => ({ ...u, sidebarTab: t }))}
+            onOpenFolder={pickFolder}
+            onSelect={(p) => openFile(p)}
+          />
+          <div onPointerDown={startSidebarResize} className={DIVIDER} />
+        </>
+      )}
 
       <main
         className="flex min-w-0 flex-1 flex-col overflow-hidden"
-        style={{ "--reader-size": `${reader.size}px`, "--reader-width": WIDTHS[reader.width] } as React.CSSProperties}
+        style={{ "--reader-size": `${ui.size}px`, "--reader-width": WIDTHS[ui.width] } as React.CSSProperties}
       >
         <header className="flex items-center gap-1 border-b border-zinc-200 px-4 py-2 text-sm dark:border-zinc-800">
+          <button
+            onClick={() => setUi((u) => ({ ...u, sidebar: !u.sidebar }))}
+            aria-label="Mostra/nascondi colonna laterale"
+            aria-pressed={ui.sidebar}
+            title="Ctrl+B"
+            className={btn}
+          >
+            ☰
+          </button>
           <span className="mr-auto truncate text-zinc-500" title={focused ?? undefined}>
             {focused ?? "Nessun file aperto"}
           </span>
@@ -279,18 +309,15 @@ export default function App() {
               {editing.includes(focused) ? "📖 Leggi" : "✏️ Modifica"}
             </button>
           )}
-          <button onClick={() => setOutline(!outline)} className={btn} aria-pressed={outline}>
-            ☰ Indice
-          </button>
-          <button onClick={() => setReader({ ...reader, size: Math.max(12, reader.size - 1) })} className={btn} aria-label="Testo più piccolo" title="Ctrl+-">
+          <button onClick={() => zoom(ui.size - 1)} className={btn} aria-label="Testo più piccolo" title="Ctrl+-">
             A−
           </button>
-          <button onClick={() => setReader({ ...reader, size: Math.min(28, reader.size + 1) })} className={btn} aria-label="Testo più grande" title="Ctrl+=">
+          <button onClick={() => zoom(ui.size + 1)} className={btn} aria-label="Testo più grande" title="Ctrl+=">
             A+
           </button>
           <select
-            value={reader.width}
-            onChange={(e) => setReader({ ...reader, width: e.target.value as Width })}
+            value={ui.width}
+            onChange={(e) => setUi({ ...ui, width: e.target.value as Width })}
             aria-label="Larghezza del testo"
             className="rounded-md bg-transparent px-1 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
@@ -327,7 +354,6 @@ export default function App() {
             onFocus={(g) => setLayout((l) => (l.focus === g ? l : { ...l, focus: g }))}
             onLink={handleLink}
           />
-          {outline && <Outline root={() => activeArticle(layout.focus)} token={docToken} />}
           {finding && <FindBar root={() => activeArticle(layout.focus)} token={docToken} onClose={() => setFinding(false)} />}
         </div>
       </main>

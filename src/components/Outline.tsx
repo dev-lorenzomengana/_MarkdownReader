@@ -12,19 +12,21 @@ export default function Outline({ root, token }: Props) {
   const [items, setItems] = useState<Item[]>([]);
 
   useEffect(() => {
-    // un frame di attesa: React ha appena montato il nuovo contenuto
-    const id = requestAnimationFrame(() => {
-      const hs = root()?.querySelectorAll<HTMLElement>("h1,h2,h3,h4") ?? [];
-      setItems([...hs].map((el) => ({ level: Number(el.tagName[1]), text: el.textContent ?? "", el })));
-    });
-    return () => cancelAnimationFrame(id);
+    const el = root();
+    const read = () => {
+      const hs = el?.querySelectorAll<HTMLElement>("h1,h2,h3,h4") ?? [];
+      setItems([...hs].map((h) => ({ level: Number(h.tagName[1]), text: h.textContent ?? "", el: h })));
+    };
+    read();
+    if (!el) return;
+    // l'anteprima si aggiorna in differita (useDeferredValue): rileggiamo quando il DOM cambia davvero
+    const mo = new MutationObserver(read);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
   }, [token]);
 
-  return (
-    <aside className="w-60 shrink-0 overflow-y-auto border-l border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <h2 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Indice</h2>
-      {items.length ? (
-        <ul>
+  return items.length ? (
+        <ul className="space-y-0.5">
           {items.map((it, i) => (
             <li key={i}>
               <button
@@ -39,8 +41,6 @@ export default function Outline({ root, token }: Props) {
           ))}
         </ul>
       ) : (
-        <p className="px-2 text-zinc-500">Nessun titolo</p>
-      )}
-    </aside>
-  );
+        <p className="p-3 text-zinc-500">Nessun titolo nel documento aperto.</p>
+      );
 }

@@ -39,7 +39,11 @@ export function zoneAt(x: number, y: number): Zone | null {
 }
 
 /** Trascinamento con pointer events: l'HTML5 drag&drop su Windows è intercettato da Tauri (serve per i file esterni). */
-function track(e: React.PointerEvent, onMove: (ev: PointerEvent) => void, onUp: (ev: PointerEvent) => void) {
+/** Divisore verticale trascinabile: 1px visibile, ~9px afferrabili (pseudo-elemento ::after). */
+export const DIVIDER =
+  "relative z-10 w-px shrink-0 cursor-col-resize bg-zinc-200 hover:bg-sky-500 after:absolute after:inset-y-0 after:-left-1 after:-right-1 after:content-[''] dark:bg-zinc-800";
+
+export function track(e: React.PointerEvent, onMove: (ev: PointerEvent) => void, onUp: (ev: PointerEvent) => void) {
   const move = (ev: PointerEvent) => onMove(ev);
   const up = (ev: PointerEvent) => {
     window.removeEventListener("pointermove", move);
@@ -98,10 +102,7 @@ export default function Workspace(p: Props) {
       {layout.groups.map((g, gi) => (
         <div key={gi} className="contents">
           {gi > 0 && (
-            <div
-              onPointerDown={(e) => startResize(e, gi - 1)}
-              className="w-1 shrink-0 cursor-col-resize bg-zinc-200 hover:bg-sky-500 dark:bg-zinc-800"
-            />
+            <div onPointerDown={(e) => startResize(e, gi - 1)} className={DIVIDER} />
           )}
           <section
             data-group={gi}

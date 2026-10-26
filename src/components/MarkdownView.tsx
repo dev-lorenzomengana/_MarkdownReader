@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -23,9 +23,16 @@ function imageSrc(src: string | undefined, path: string) {
 
 // Componente puro: riceve testo, restituisce HTML. Non sa nulla di schede o di stato dell'app.
 export default function MarkdownView({ content, path, onLink }: Props) {
-  return (
-    // dimensione e larghezza arrivano da variabili CSS impostate in App (impostazioni di lettura)
-    <article className="prose prose-zinc mx-auto max-w-[var(--reader-width,48rem)] px-8 py-10 text-[length:var(--reader-size,16px)] dark:prose-invert prose-pre:p-0 prose-table:text-sm prose-th:bg-zinc-100 prose-th:px-3 prose-td:px-3 dark:prose-th:bg-zinc-800">
+  // onLink cambia ad ogni render del genitore: lo leggiamo da un ref così non invalida la memo sotto.
+  const link = useRef(onLink);
+  link.current = onLink;
+  // In modifica il testo cambia ad ogni tasto: l'anteprima si aggiorna quando React ha tempo, la digitazione resta fluida.
+  const text = useDeferredValue(content);
+
+  // Il parsing Markdown è la parte costosa: rifatto solo quando cambia il testo, non ad ogni render
+  // dell'app (drag, resize, scorciatoie…). Elemento identico → React salta anche la riconciliazione.
+  const rendered = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex, [rehypeHighlight, { plainText: ["mermaid"] }]]}
@@ -36,7 +43,7 @@ export default function MarkdownView({ content, path, onLink }: Props) {
               href={href}
               onClick={(e) => {
                 e.preventDefault();
-                if (href) onLink(href);
+                if (href) link.current(href);
               }}
             >
               {children}
@@ -58,8 +65,16 @@ export default function MarkdownView({ content, path, onLink }: Props) {
           ),
         }}
       >
-        {content}
+        {text}
       </ReactMarkdown>
+    ),
+    [text, path],
+  );
+
+  return (
+    // dimensione e larghezza arrivano da variabili CSS impostate in App (impostazioni di lettura)
+    <article className="prose prose-zinc mx-auto max-w-[var(--reader-width,48rem)] px-8 py-10 text-[length:var(--reader-size,16px)] dark:prose-invert prose-pre:p-0 prose-table:text-sm prose-th:bg-zinc-100 prose-th:px-3 prose-td:px-3 dark:prose-th:bg-zinc-800">
+      {rendered}
     </article>
   );
 }
