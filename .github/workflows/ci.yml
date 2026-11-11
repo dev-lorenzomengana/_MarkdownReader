@@ -1,0 +1,26 @@
+# Su ogni push e pull request: typecheck, build del frontend, test JS e Rust.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: node src/layout.test.ts
+      - run: node src/find.test.ts
+      - run: cargo test
+        working-directory: src-tauri

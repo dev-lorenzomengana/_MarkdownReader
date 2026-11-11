@@ -18,5 +18,8 @@ export const isMarkdownPath = (p: string) => /\.(md|markdown)$/i.test(p);
 export const writeMarkdownFile = (path: string, content: string) =>
   invoke<void>("write_markdown_file", { path, content });
 
+/** Sostituisce l'insieme dei file osservati: ogni modifica su disco arriva come evento "file-changed". */
+export const watchFiles = (paths: string[]) => invoke<void>("watch_files", { paths });
+
 /** File .md con cui è stata lanciata l'app (doppio click in Esplora risorse). */
 export const startupFiles = () => invoke<string[]>("startup_files");

@@ -1,6 +1,7 @@
+use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
-use std::{fs, path::Path};
-use tauri::{Emitter, Manager};
+use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Nodo dell'albero file. `children: None` = file, `Some` = cartella.
 #[derive(Serialize)]
@@ -88,6 +89,31 @@ fn startup_files() -> Vec<String> {
     markdown_args(std::env::args())
 }
 
+/// Watcher attivo sui file aperti: sostituito ad ogni chiamata di `watch_files`.
+#[derive(Default)]
+struct Watch(Mutex<Option<notify::RecommendedWatcher>>);
+
+/// Osserva i file aperti ed emette "file-changed" quando uno cambia su disco.
+/// Si osservano le cartelle, non i file: molti editor salvano con "scrivi temporaneo + rinomina"
+/// e un watch sul file stesso andrebbe perso alla prima rinomina.
+#[tauri::command]
+fn watch_files(app: AppHandle, state: State<Watch>, paths: Vec<String>) -> Result<(), String> {
+    let files: HashSet<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let dirs: HashSet<PathBuf> = files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let Ok(ev) = res else { return };
+        for p in ev.paths.iter().filter(|p| files.contains(*p)) {
+            let _ = app.emit("file-changed", p.to_string_lossy());
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    for d in dirs {
+        let _ = w.watch(&d, RecursiveMode::NonRecursive); // cartella sparita: la scheda verrà chiusa altrove
+    }
+    *state.0.lock().unwrap() = Some(w); // il watcher precedente viene chiuso qui (drop)
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -102,11 +128,15 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(Watch::default())
         .invoke_handler(tauri::generate_handler![
             list_markdown_files,
             read_markdown_file,
             write_markdown_file,
-            startup_files
+            startup_files,
+            watch_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

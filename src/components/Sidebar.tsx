@@ -13,6 +13,8 @@ type Props = {
   outlineRoot: () => HTMLElement | null; // documento attivo, per l'indice
   outlineToken: string; // cambia quando cambia il documento attivo
   onTab: (t: SidebarTab) => void;
+  recentFolders: string[];
+  onOpenRecent: (dir: string) => void;
   onOpenFolder: () => void;
   onSelect: (path: string) => void;
 };
@@ -60,6 +62,29 @@ function Sidebar(p: Props) {
                 {p.root}
               </p>
             )}
+            {p.recentFolders.some((f) => f !== p.root) && (
+              // ponytail: <details> nativo, chiuso di default per non rubare spazio all'albero
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer select-none text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300">
+                  Recenti
+                </summary>
+                <ul className="mt-1 space-y-0.5">
+                  {p.recentFolders
+                    .filter((f) => f !== p.root)
+                    .map((f) => (
+                      <li key={f}>
+                        <button
+                          onClick={() => p.onOpenRecent(f)}
+                          title={f}
+                          className="w-full truncate rounded px-2 py-1 text-left text-zinc-600 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                        >
+                          {f.split(/[\\/]/).pop()}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            )}
           </div>
           <nav className="flex-1 overflow-y-auto p-2 text-sm">
             {p.tree.length ? (
@@ -86,6 +111,7 @@ export default memo(
     a.activePath === b.activePath &&
     a.tab === b.tab &&
     a.width === b.width &&
+    a.recentFolders === b.recentFolders &&
     a.outlineToken === b.outlineToken,
 );
 

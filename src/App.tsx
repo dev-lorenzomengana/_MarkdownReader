@@ -4,15 +4,18 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { dirname, resolve } from "@tauri-apps/api/path";
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import {
   listMarkdownFiles,
   readMarkdownFile,
   writeMarkdownFile,
   startupFiles,
+  watchFiles,
   isMarkdownPath,
   type FileNode,
 } from "./api";
-import { openTab, closeTab, moveTab, activate, resize, dropPath, parseLayout, type Layout, type Zone } from "./layout";
+import { openTab, closeTab, moveTab, activate, resize, resizeRows, dropPath, parseLayout, groupsOf, type Layout, type Zone } from "./layout";
 import Sidebar, { type SidebarTab } from "./components/Sidebar";
 import Workspace, { zoneAt, activeArticle, track, DIVIDER } from "./components/Workspace";
 import FindBar from "./components/FindBar";
@@ -52,6 +55,18 @@ function loadUi(): Ui {
   return defaultUi;
 }
 
+// File e cartelle aperti di recente (più recenti prima): cartelle nella colonna File, file in Ctrl+P.
+type Recent = { folders: string[]; files: string[] };
+function loadRecent(): Recent {
+  try {
+    const r = JSON.parse(localStorage.recent ?? "{}");
+    return { folders: Array.isArray(r.folders) ? r.folders : [], files: Array.isArray(r.files) ? r.files : [] };
+  } catch {
+    return { folders: [], files: [] };
+  }
+}
+const bump = (list: string[], p: string, max: number) => [p, ...list.filter((x) => x !== p)].slice(0, max);
+
 const initial = loadSession();
 const flatten = (nodes: FileNode[]): string[] => nodes.flatMap((n) => (n.children ? flatten(n.children) : [n.path]));
 const fileName = (p: string) => p.split(/[\\/]/).pop()!;
@@ -71,6 +86,7 @@ export default function App() {
   const [finding, setFinding] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [ui, setUi] = useState(loadUi);
+  const [recent, setRecent] = useState(loadRecent);
   const [dark, setDark] = useState(() =>
     localStorage.theme
       ? localStorage.theme === "dark"
@@ -90,6 +106,10 @@ export default function App() {
     localStorage.ui = JSON.stringify(ui);
   }, [ui]);
 
+  useEffect(() => {
+    localStorage.recent = JSON.stringify(recent);
+  }, [recent]);
+
   const zoom = (size: number) => setUi((u) => ({ ...u, size: Math.min(28, Math.max(12, size)) }));
 
   function startSidebarResize(e: React.PointerEvent) {
@@ -104,15 +124,18 @@ export default function App() {
 
   const text = (p: string) => drafts[p] ?? contents[p];
   const dirty = (p: string) => p in drafts && drafts[p] !== contents[p];
-  const focused = layout.groups[layout.focus]?.active ?? null;
+  const groups = groupsOf(layout);
+  const focused = groups[layout.focus]?.active ?? null;
 
   async function openFolder(dir: string) {
     try {
       setTree(await listMarkdownFiles(dir));
       setRoot(dir);
       setError(null);
+      setRecent((r) => ({ ...r, folders: bump(r.folders, dir, 8) }));
     } catch (e) {
       setError(String(e));
+      setRecent((r) => ({ ...r, folders: r.folders.filter((f) => f !== dir) }));
     }
   }
 
@@ -120,9 +143,11 @@ export default function App() {
     try {
       const t = await readMarkdownFile(path);
       setContents((c) => (c[path] === t ? c : { ...c, [path]: t }));
+      if (!quiet) setRecent((r) => ({ ...r, files: bump(r.files, path, 30) }));
     } catch (e) {
       if (!quiet) setError(String(e));
       setLayout((l) => dropPath(l, path));
+      setRecent((r) => ({ ...r, files: r.files.filter((f) => f !== path) }));
     }
   }
 
@@ -134,7 +159,7 @@ export default function App() {
   }
 
   async function closeFile(group: number, path: string) {
-    const elsewhere = layout.groups.some((g, i) => i !== group && g.tabs.includes(path));
+    const elsewhere = groups.some((g, i) => i !== group && g.tabs.includes(path));
     if (!elsewhere && dirty(path)) {
       const ok = await ask(`"${fileName(path)}" ha modifiche non salvate. Chiuderlo e perderle?`, {
         title: "Modifiche non salvate",
@@ -167,34 +192,50 @@ export default function App() {
   // Ripristino sessione + file passati all'avvio (doppio click su un .md in Esplora risorse).
   useEffect(() => {
     if (initial.root) openFolder(initial.root);
-    new Set(initial.layout.groups.flatMap((g) => g.tabs)).forEach((p) => loadFile(p, true));
+    new Set(groupsOf(initial.layout).flatMap((g) => g.tabs)).forEach((p) => loadFile(p, true));
     startupFiles().then((fs) => fs.forEach((f) => openFile(f)), () => {});
     // app già aperta + doppio click su un altro .md → arriva qui (plugin single-instance)
     const un = listen<string[]>("open-files", (e) => e.payload.forEach((f) => openFile(f)));
+    if (import.meta.env.PROD) checkUpdate();
     return () => {
       un.then((f) => f());
     };
   }, []);
 
+  // Aggiornamenti dalle GitHub Release (vedi .github/workflows/release.yml). Offline o in errore: silenzio.
+  async function checkUpdate() {
+    const u = await check().catch(() => null);
+    if (!u) return;
+    const ok = await ask(`È disponibile la versione ${u.version}. Installarla ora? L'app si riavvierà.`, {
+      title: "Aggiornamento disponibile",
+    });
+    if (!ok) return;
+    try {
+      await u.downloadAndInstall(); // le bozze sono già in localStorage: il riavvio non perde nulla
+      await relaunch();
+    } catch (e) {
+      setError(`Aggiornamento non riuscito: ${e}`);
+    }
+  }
+
   // Ricarica automatica: se un file aperto cambia su disco (es. salvato da un altro editor), l'anteprima si aggiorna.
-  // Controlla le schede visibili ogni 1.5s e tutte quando la finestra torna in primo piano.
-  // ponytail: polling, non watcher. Con decine di colonne visibili o file enormi passare a un watcher Rust (crate `notify`).
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
+  // Il watcher Rust avvisa ad ogni modifica; in più si rileggono tutti quando la finestra torna in primo piano
+  // (cartelle di rete, dischi esterni: i casi in cui le notifiche del sistema possono mancare).
+  const openPaths = [...new Set(groups.flatMap((g) => g.tabs))].sort().join("\n");
   useEffect(() => {
-    const refresh = (all: boolean) => {
-      const gs = layoutRef.current.groups;
-      const paths = all ? gs.flatMap((g) => g.tabs) : gs.map((g) => g.active).filter((p): p is string => !!p);
-      // errori ignorati: molti editor salvano con "scrivi temporaneo + rinomina", il file può mancare per un istante
-      new Set(paths).forEach((p) =>
-        readMarkdownFile(p).then((t) => setContents((c) => (c[p] === t ? c : { ...c, [p]: t })), () => {}),
-      );
-    };
-    const id = setInterval(() => refresh(false), 1500);
-    const onFocus = () => refresh(true);
+    watchFiles(openPaths ? openPaths.split("\n") : []).catch(() => {});
+  }, [openPaths]);
+  const openRef = useRef(openPaths);
+  openRef.current = openPaths;
+  useEffect(() => {
+    // errori ignorati: molti editor salvano con "scrivi temporaneo + rinomina", il file può mancare per un istante
+    const reload = (p: string) =>
+      readMarkdownFile(p).then((t) => setContents((c) => (c[p] === t ? c : { ...c, [p]: t })), () => {});
+    const un = listen<string>("file-changed", (e) => reload(e.payload));
+    const onFocus = () => openRef.current.split("\n").filter(Boolean).forEach(reload);
     window.addEventListener("focus", onFocus);
     return () => {
-      clearInterval(id);
+      un.then((f) => f());
       window.removeEventListener("focus", onFocus);
     };
   }, []);
@@ -207,10 +248,13 @@ export default function App() {
   async function handleLink(href: string, fromPath: string, group: number) {
     if (/^(https?:|mailto:)/i.test(href)) return openUrl(href);
     if (href.startsWith("#")) {
-      // link interno al documento → scorre fino al titolo
-      const id = slug(decodeURIComponent(href.slice(1)));
-      const hs = activeArticle(group)?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? [];
-      return [...hs].find((h) => slug(h.textContent ?? "") === id)?.scrollIntoView();
+      // link interno al documento → elemento con quell'id (note a piè di pagina) o titolo con quello slug
+      const raw = decodeURIComponent(href.slice(1));
+      const article = activeArticle(group);
+      const byId = article?.querySelector<HTMLElement>(`#${CSS.escape(raw)}`);
+      if (byId) return byId.scrollIntoView({ block: "center" });
+      const hs = article?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? [];
+      return [...hs].find((h) => slug(h.textContent ?? "") === slug(raw))?.scrollIntoView();
     }
     const target = decodeURIComponent(href.split("#")[0]);
     // link relativo ad un altro .md → aprilo nella stessa colonna; altro: ignorato
@@ -238,6 +282,28 @@ export default function App() {
     };
   }, []);
 
+  // Stampa (e "Salva come PDF" dal dialogo di sistema) del documento con il focus: se ne stampa una copia
+  // fuori dal layout a colonne, sempre in tema chiaro.
+  // ponytail: i diagrammi Mermaid sono copiati come sono a schermo → in tema scuro escono con i colori scuri.
+  function printDoc() {
+    const article = activeArticle(layout.focus);
+    if (!article) return;
+    const box = document.createElement("div");
+    box.id = "print";
+    box.append(article.cloneNode(true));
+    document.body.append(box);
+    document.documentElement.classList.remove("dark");
+    addEventListener(
+      "afterprint",
+      () => {
+        box.remove();
+        document.documentElement.classList.toggle("dark", dark);
+      },
+      { once: true },
+    );
+    print();
+  }
+
   // Scorciatoie da tastiera, come in VS Code. Registrate ad ogni render → vedono sempre lo stato attuale.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -246,6 +312,7 @@ export default function App() {
       if (k === "b") setUi((u) => ({ ...u, sidebar: !u.sidebar }));
       else if (k === "w") focused && closeFile(layout.focus, focused);
       else if (k === "s") focused && save(focused);
+      else if (k === "p" && e.shiftKey) printDoc();
       else if (k === "p") setQuickOpen(true);
       else if (k === "f") setFinding(true);
       else if (k === "e") focused && toggleEdit(focused);
@@ -275,6 +342,8 @@ export default function App() {
             outlineRoot={() => activeArticle(layout.focus)}
             outlineToken={docToken}
             onTab={(t) => setUi((u) => ({ ...u, sidebarTab: t }))}
+            recentFolders={recent.folders}
+            onOpenRecent={openFolder}
             onOpenFolder={pickFolder}
             onSelect={(p) => openFile(p)}
           />
@@ -307,6 +376,11 @@ export default function App() {
           {focused && (
             <button onClick={() => toggleEdit(focused)} className={btn} title="Ctrl+E">
               {editing.includes(focused) ? "📖 Leggi" : "✏️ Modifica"}
+            </button>
+          )}
+          {focused && (
+            <button onClick={printDoc} className={btn} aria-label="Stampa o salva PDF" title="Stampa / PDF (Ctrl+Maiusc+P)">
+              🖨️
             </button>
           )}
           <button onClick={() => zoom(ui.size - 1)} className={btn} aria-label="Testo più piccolo" title="Ctrl+-">
@@ -350,7 +424,7 @@ export default function App() {
             onActivate={(g, p) => setLayout((l) => activate(l, g, p))}
             onClose={closeFile}
             onMove={(from, p, to) => setLayout((l) => moveTab(l, from, p, to))}
-            onResize={(i, d) => setLayout((l) => resize(l, i, d))}
+            onResize={(i, d, col) => setLayout((l) => (col === undefined ? resize(l, i, d) : resizeRows(l, col, i, d)))}
             onFocus={(g) => setLayout((l) => (l.focus === g ? l : { ...l, focus: g }))}
             onLink={handleLink}
           />
@@ -360,7 +434,7 @@ export default function App() {
 
       {quickOpen && (
         <QuickOpen
-          files={[...new Set([...flatten(tree), ...layout.groups.flatMap((g) => g.tabs)])]}
+          files={[...new Set([...groups.flatMap((g) => g.tabs), ...recent.files, ...flatten(tree)])]}
           root={root}
           onPick={(p) => openFile(p)}
           onClose={() => setQuickOpen(false)}

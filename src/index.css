@@ -14,6 +14,26 @@
   border-radius: 0.375rem;
 }
 
+/* Stampa: solo la copia del documento creata da printDoc (App.tsx), a tutta pagina */
+#print {
+  display: none;
+}
+@media print {
+  #root {
+    display: none;
+  }
+  #print {
+    display: block;
+  }
+  #print article {
+    max-width: none;
+    padding: 0;
+  }
+  #print pre {
+    white-space: pre-wrap;
+  }
+}
+
 /* Ricerca nel documento (Ctrl+F) via CSS Custom Highlight API */
 ::highlight(find) {
   background-color: rgb(253 224 71 / 0.6);

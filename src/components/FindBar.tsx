@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { findSpans } from "../find";
 
 type Props = {
   root: () => HTMLElement | null; // documento in cui cercare (scheda attiva)
@@ -6,22 +7,19 @@ type Props = {
   onClose: () => void;
 };
 
-/** Range di tutte le occorrenze (case-insensitive) dentro i nodi di testo di `root`. */
+/** Range di tutte le occorrenze (case-insensitive) nel testo di `root`, anche a cavallo di più nodi. */
 function findRanges(root: HTMLElement, q: string): Range[] {
-  const out: Range[] = [];
-  const needle = q.toLowerCase();
+  const nodes: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  // ponytail: cerca dentro un nodo di testo alla volta → "foo **bar**" non trova "foo bar".
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const text = n.textContent!.toLowerCase();
-    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
-      const r = document.createRange();
-      r.setStart(n, i);
-      r.setEnd(n, i + needle.length);
-      out.push(r);
-    }
-  }
-  return out;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+  // ponytail: i nodi sono concatenati senza separatori → una parola a fine titolo + inizio paragrafo
+  // può dare un falso positivo. Raro; servirebbe inserire "\n" tra elementi blocco.
+  return findSpans(nodes.map((n) => n.data), q).map(([a, i, b, j]) => {
+    const r = document.createRange();
+    r.setStart(nodes[a], i);
+    r.setEnd(nodes[b], j);
+    return r;
+  });
 }
 
 // Evidenziazione con la CSS Custom Highlight API: nessuna modifica al DOM renderizzato da React.

@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import remarkFrontmatter from "remark-frontmatter";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -21,6 +22,13 @@ function imageSrc(src: string | undefined, path: string) {
   return convertFileSrc(abs);
 }
 
+const yamlBlock = (value: string) => ({
+  type: "element" as const,
+  tagName: "pre",
+  properties: {},
+  children: [{ type: "element" as const, tagName: "code", properties: { className: ["language-yaml"] }, children: [{ type: "text" as const, value }] }],
+});
+
 // Componente puro: riceve testo, restituisce HTML. Non sa nulla di schede o di stato dell'app.
 export default function MarkdownView({ content, path, onLink }: Props) {
   // onLink cambia ad ogni render del genitore: lo leggiamo da un ref così non invalida la memo sotto.
@@ -34,8 +42,14 @@ export default function MarkdownView({ content, path, onLink }: Props) {
   const rendered = useMemo(
     () => (
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkFrontmatter]}
         rehypePlugins={[rehypeKatex, [rehypeHighlight, { plainText: ["mermaid"] }]]}
+        // frontmatter YAML (--- in cima) → blocco di codice YAML evidenziato, invece di riga + testo
+        remarkRehypeOptions={{
+          handlers: { yaml: (_: unknown, node: { value: string }) => yamlBlock(node.value) },
+          footnoteLabel: "Note",
+          footnoteBackLabel: (i: number) => `Torna al riferimento ${i + 1}`,
+        }}
         components={{
           // Un click su un link non deve mai far navigare via la webview dell'app.
           a: ({ href, children }) => (
@@ -81,17 +95,24 @@ export default function MarkdownView({ content, path, onLink }: Props) {
 
 let mermaidSeq = 0;
 
+const isDark = () => document.documentElement.classList.contains("dark");
+
 // Mermaid pesa ~1MB: viene caricato solo quando un documento contiene davvero un diagramma.
-// ponytail: il tema (chiaro/scuro) è letto al momento del render; cambiando tema il diagramma
-// si aggiorna alla prossima modifica del file o riapertura della scheda.
+// Il tema segue la classe "dark" di <html>: cambiando tema il diagramma si ridisegna.
 function Mermaid({ code }: { code: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dark, setDark] = useState(isDark);
+
+  useEffect(() => {
+    const obs = new MutationObserver(() => setDark(isDark()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     let alive = true;
     import("mermaid").then(async ({ default: mermaid }) => {
-      const dark = document.documentElement.classList.contains("dark");
       mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
       try {
         const { svg } = await mermaid.render(`mermaid-${++mermaidSeq}`, code);
@@ -104,7 +125,7 @@ function Mermaid({ code }: { code: string }) {
     return () => {
       alive = false;
     };
-  }, [code]);
+  }, [code, dark]);
 
   return error ? (
     <pre className="whitespace-pre-wrap p-4 text-sm text-red-600">{error}</pre>
