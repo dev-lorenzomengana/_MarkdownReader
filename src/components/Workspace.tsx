@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { Component, useRef, type ReactNode } from "react";
 import type { Group, Layout, Zone } from "../layout";
 import MarkdownView from "./MarkdownView";
 
@@ -67,6 +67,22 @@ const keepScroll = (key: string) => ({
   onScroll: (e: React.UIEvent<HTMLElement>) => scrolls.set(key, e.currentTarget.scrollTop),
 });
 
+/** Un documento che manda in errore il rendering mostra l'errore nella sua scheda, non una finestra bianca. */
+class Boundary extends Component<{ token: string; children: ReactNode }, { error: string | null; token: string }> {
+  state = { error: null as string | null, token: this.props.token };
+  static getDerivedStateFromError = (e: unknown) => ({ error: String(e) });
+  // il testo cambia (modifica, ricarica da disco) → si riprova
+  static getDerivedStateFromProps = (p: { token: string }, s: { token: string }) =>
+    p.token === s.token ? null : { error: null, token: p.token };
+  render() {
+    return this.state.error === null ? (
+      this.props.children
+    ) : (
+      <pre className="whitespace-pre-wrap p-8 text-sm text-red-600">Impossibile mostrare il documento: {this.state.error}</pre>
+    );
+  }
+}
+
 export function track(e: React.PointerEvent, onMove: (ev: PointerEvent) => void, onUp: (ev: PointerEvent) => void) {
   const move = (ev: PointerEvent) => onMove(ev);
   const up = (ev: PointerEvent) => {
@@ -128,12 +144,14 @@ export default function Workspace(p: Props) {
   function renderGroup(g: Group, gi: number, size: number) {
     const path = g.active;
     const text = path === null ? undefined : p.text(path);
-    const key = `${gi}|${path}`;
+    const key = `${g.id}|${path}`; // id del gruppo, non l'indice: chiudere un altro gruppo non rimonta questo
     const view =
       text === undefined ? (
         <p className="p-8 text-zinc-400">Caricamento…</p>
       ) : (
-        <MarkdownView content={text} path={path!} onLink={(href) => p.onLink(href, path!, gi)} />
+        <Boundary token={text}>
+          <MarkdownView content={text} path={path!} onLink={(href) => p.onLink(href, path!, gi)} />
+        </Boundary>
       );
 
     return (
@@ -226,11 +244,11 @@ export default function Workspace(p: Props) {
   return (
     <div ref={root} className="flex min-h-0 flex-1">
       {layout.cols.map((col, ci) => (
-        <div key={ci} className="contents">
+        <div key={col.groups[0].id} className="contents">
           {ci > 0 && <div onPointerDown={(e) => startResize(e, ci - 1)} className={DIVIDER} />}
           <div style={{ flex: `${layout.sizes[ci]} 1 0px` }} className="flex min-w-0 flex-col">
             {col.groups.map((g, r) => (
-              <div key={r} className="contents">
+              <div key={g.id} className="contents">
                 {r > 0 && <div onPointerDown={(e) => startResize(e, r - 1, ci)} className={HDIVIDER} />}
                 {renderGroup(g, gi++, col.sizes[r])}
               </div>

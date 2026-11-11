@@ -25,7 +25,13 @@ import QuickOpen from "./components/QuickOpen";
 // file in modifica e bozze non salvate (chiudere l'app non perde mai il lavoro).
 // Il contenuto salvato si rilegge dal disco, così è sempre aggiornato.
 type Drafts = Record<string, string>;
-type Session = { root: string | null; layout: Layout; drafts: Drafts; editing: string[] };
+// bases: impronta del testo su disco quando è nata ogni bozza → al salvataggio si capisce se il file è cambiato nel frattempo
+type Session = { root: string | null; layout: Layout; drafts: Drafts; bases: Record<string, string>; editing: string[] };
+const hash = (s: string) => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (h * 33) ^ s.charCodeAt(i);
+  return `${s.length}:${h >>> 0}`;
+};
 
 function loadSession(): Session {
   try {
@@ -34,10 +40,11 @@ function loadSession(): Session {
       root: typeof s?.root === "string" ? s.root : null,
       layout: parseLayout(s?.layout),
       drafts: s?.drafts && typeof s.drafts === "object" ? s.drafts : {},
+      bases: s?.bases && typeof s.bases === "object" ? s.bases : {},
       editing: Array.isArray(s?.editing) ? s.editing : [],
     };
   } catch {
-    return { root: null, layout: parseLayout(null), drafts: {}, editing: [] };
+    return { root: null, layout: parseLayout(null), drafts: {}, bases: {}, editing: [] };
   }
 }
 
@@ -79,6 +86,7 @@ export default function App() {
   const [tree, setTree] = useState<FileNode[]>([]);
   const [contents, setContents] = useState<Record<string, string>>({}); // testo su disco
   const [drafts, setDrafts] = useState<Drafts>(initial.drafts); // testo modificato, non ancora salvato
+  const [bases, setBases] = useState(initial.bases);
   const [editing, setEditing] = useState<string[]>(initial.editing);
   const [layout, setLayout] = useState(initial.layout);
   const [zone, setZone] = useState<Zone | null>(null);
@@ -99,8 +107,13 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    localStorage.session = JSON.stringify({ root, layout, drafts, editing } satisfies Session);
-  }, [root, layout, drafts, editing]);
+    try {
+      localStorage.session = JSON.stringify({ root, layout, drafts, bases, editing } satisfies Session);
+    } catch {
+      // quota di localStorage superata (bozze molto grandi): l'app continua, ma va detto
+      setError("Sessione troppo grande per essere salvata: salva i file modificati (Ctrl+S) per non perdere le bozze.");
+    }
+  }, [root, layout, drafts, bases, editing]);
 
   useEffect(() => {
     localStorage.ui = JSON.stringify(ui);
@@ -170,19 +183,35 @@ export default function App() {
     setLayout((l) => closeTab(l, group, path));
     if (elsewhere) return;
     setDrafts(({ [path]: _, ...rest }) => rest);
+    setBases(({ [path]: _, ...rest }) => rest);
     setEditing((e) => e.filter((p) => p !== path));
   }
 
   async function save(path: string) {
     if (!(path in drafts)) return;
     try {
+      // il file è cambiato su disco da quando è iniziata la modifica? Non lo si sovrascrive in silenzio.
+      const disk = await readMarkdownFile(path).catch(() => null); // file sparito: lo si ricrea
+      if (disk !== null && path in bases && hash(disk) !== bases[path] && disk !== drafts[path]) {
+        const ok = await ask(
+          `"${fileName(path)}" è stato modificato da un altro programma dopo l'inizio delle tue modifiche. Sovrascriverlo con la tua versione?\n\nPer tenere quella su disco: annulla e chiudi la scheda senza salvare.`,
+          { title: "File cambiato su disco", kind: "warning" },
+        );
+        if (!ok) return;
+      }
       await writeMarkdownFile(path, drafts[path]);
       setContents((c) => ({ ...c, [path]: drafts[path] }));
       setDrafts(({ [path]: _, ...rest }) => rest);
+      setBases(({ [path]: _, ...rest }) => rest);
       setError(null);
     } catch (e) {
       setError(`Salvataggio non riuscito: ${e}`);
     }
+  }
+
+  function edit(path: string, t: string) {
+    setDrafts((d) => ({ ...d, [path]: t }));
+    setBases((b) => (path in b ? b : { ...b, [path]: hash(contents[path] ?? "") }));
   }
 
   function toggleEdit(path: string) {
@@ -227,12 +256,18 @@ export default function App() {
   }, [openPaths]);
   const openRef = useRef(openPaths);
   openRef.current = openPaths;
+  const rootRef = useRef(root);
+  rootRef.current = root;
   useEffect(() => {
     // errori ignorati: molti editor salvano con "scrivi temporaneo + rinomina", il file può mancare per un istante
     const reload = (p: string) =>
       readMarkdownFile(p).then((t) => setContents((c) => (c[p] === t ? c : { ...c, [p]: t })), () => {});
     const un = listen<string>("file-changed", (e) => reload(e.payload));
-    const onFocus = () => openRef.current.split("\n").filter(Boolean).forEach(reload);
+    const onFocus = () => {
+      openRef.current.split("\n").filter(Boolean).forEach(reload);
+      // anche l'albero: file creati o eliminati nella cartella mentre l'app era in secondo piano
+      if (rootRef.current) listMarkdownFiles(rootRef.current).then(setTree, () => {});
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       un.then((f) => f());
@@ -251,7 +286,8 @@ export default function App() {
       // link interno al documento → elemento con quell'id (note a piè di pagina) o titolo con quello slug
       const raw = decodeURIComponent(href.slice(1));
       const article = activeArticle(group);
-      const byId = article?.querySelector<HTMLElement>(`#${CSS.escape(raw)}`);
+      // gli id del documento portano il prefisso "user-content-" (rehype-sanitize)
+      const byId = article?.querySelector<HTMLElement>(`#${CSS.escape("user-content-" + raw)}, #${CSS.escape(raw)}`);
       if (byId) return byId.scrollIntoView({ block: "center" });
       const hs = article?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? [];
       return [...hs].find((h) => slug(h.textContent ?? "") === slug(raw))?.scrollIntoView();
@@ -418,7 +454,7 @@ export default function App() {
             text={text}
             dirty={dirty}
             editing={editing}
-            onEdit={(p, t) => setDrafts((d) => ({ ...d, [p]: t }))}
+            onEdit={edit}
             zone={zone}
             setZone={setZone}
             onActivate={(g, p) => setLayout((l) => activate(l, g, p))}

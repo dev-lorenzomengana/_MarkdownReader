@@ -67,7 +67,24 @@ async fn read_markdown_file(path: String) -> Result<String, String> {
     if !is_markdown(p) {
         return Err(format!("Non è un file Markdown: {path}"));
     }
-    fs::read_to_string(p).map_err(|e| e.to_string())
+    fs::read(p).map(|b| decode(&b)).map_err(|e| e.to_string())
+}
+
+/// Bytes → testo senza mai fallire: UTF-8 (BOM tolto), UTF-16 con BOM (es. `>` di PowerShell 5),
+/// altrimenti Latin-1 byte per byte. Al salvataggio il file diventa UTF-8.
+/// ponytail: Latin-1, non Windows-1252 → sbaglia solo 0x80–0x9F (€, virgolette curve); encoding_rs se serve.
+fn decode(b: &[u8]) -> String {
+    let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
+        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>())
+    };
+    match b {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => {
+            let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
+            String::from_utf8(b.to_vec()).unwrap_or_else(|_| b.iter().map(|&c| c as char).collect())
+        }
+    }
 }
 
 #[tauri::command]
@@ -161,6 +178,15 @@ mod tests {
         assert_eq!(names, ["docs", "b.md"]); // cartella prima, .txt e cartella vuota esclusi
         assert_eq!(tree[0].children.as_ref().unwrap()[0].name, "c.MD");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn decode_handles_common_encodings() {
+        assert_eq!(decode("però".as_bytes()), "però");
+        assert_eq!(decode(b"\xEF\xBB\xBF# t"), "# t"); // BOM UTF-8 tolto
+        assert_eq!(decode(b"\xFF\xFEh\x00i\x00"), "hi"); // UTF-16 LE
+        assert_eq!(decode(b"\xFE\xFF\x00h\x00i"), "hi"); // UTF-16 BE
+        assert_eq!(decode(b"per\xF2"), "però"); // Latin-1
     }
 
     #[test]

@@ -5,6 +5,8 @@ import remarkMath from "remark-math";
 import remarkFrontmatter from "remark-frontmatter";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 type Props = {
@@ -43,10 +45,13 @@ export default function MarkdownView({ content, path, onLink }: Props) {
     () => (
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, remarkFrontmatter]}
-        rehypePlugins={[rehypeKatex, [rehypeHighlight, { plainText: ["mermaid"] }]]}
+        // HTML nel markdown (<img>, <details>, <kbd>…): interpretato e poi ripulito (niente script né handler),
+        // prima di KaTeX e highlight così il loro output non viene toccato.
+        rehypePlugins={[rehypeRaw, rehypeSanitize, rehypeKatex, [rehypeHighlight, { plainText: ["mermaid"] }]]}
         // frontmatter YAML (--- in cima) → blocco di codice YAML evidenziato, invece di riga + testo
         remarkRehypeOptions={{
           handlers: { yaml: (_: unknown, node: { value: string }) => yamlBlock(node.value) },
+          clobberPrefix: "", // il prefisso "user-content-" sugli id lo mette già rehype-sanitize
           footnoteLabel: "Note",
           footnoteBackLabel: (i: number) => `Torna al riferimento ${i + 1}`,
         }}

@@ -20,7 +20,6 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run build
-      - run: node src/layout.test.ts
-      - run: node src/find.test.ts
+      - run: npm test
       - run: cargo test
         working-directory: src-tauri
