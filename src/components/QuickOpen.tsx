@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { tr } from "../i18n";
 
 type Props = {
   files: string[];
@@ -64,8 +65,8 @@ export default function QuickOpen({ files, root, onPick, onClose }: Props) {
             else return;
             e.preventDefault();
           }}
-          placeholder={files.length ? "Cerca un file per nome…" : "Apri prima una cartella"}
-          aria-label="Cerca file"
+          placeholder={files.length ? tr("Find a file by name…", "Cerca un file per nome…") : tr("Open a folder first", "Apri prima una cartella")}
+          aria-label={tr("Find file", "Cerca file")}
           className="w-full border-b border-zinc-200 bg-transparent px-4 py-3 outline-none dark:border-zinc-700"
         />
         <ul className="max-h-[50vh] overflow-y-auto py-1 text-sm">

@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { FileNode } from "../api";
 import Outline from "./Outline";
+import { tr } from "../i18n";
 
 export type SidebarTab = "outline" | "files";
 
@@ -40,8 +41,8 @@ function Sidebar(p: Props) {
       className="flex shrink-0 flex-col bg-zinc-50 dark:bg-zinc-900"
     >
       <div className="flex border-b border-zinc-200 dark:border-zinc-800">
-        {tabBtn("outline", "Indice")}
-        {tabBtn("files", "File")}
+        {tabBtn("outline", tr("Outline", "Indice"))}
+        {tabBtn("files", tr("Files", "File"))}
       </div>
 
       {p.tab === "outline" ? (
@@ -55,7 +56,7 @@ function Sidebar(p: Props) {
               onClick={p.onOpenFolder}
               className="w-full rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
             >
-              Apri cartella
+              {tr("Open folder", "Apri cartella")}
             </button>
             {p.root && (
               <p className="mt-2 truncate text-xs text-zinc-500" title={p.root}>
@@ -66,7 +67,7 @@ function Sidebar(p: Props) {
               // ponytail: <details> nativo, chiuso di default per non rubare spazio all'albero
               <details className="mt-2 text-xs">
                 <summary className="cursor-pointer select-none text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300">
-                  Recenti
+                  {tr("Recent", "Recenti")}
                 </summary>
                 <ul className="mt-1 space-y-0.5">
                   {p.recentFolders
@@ -91,7 +92,7 @@ function Sidebar(p: Props) {
               <Tree nodes={p.tree} activePath={p.activePath} onSelect={p.onSelect} />
             ) : (
               <p className="p-3 text-zinc-500">
-                Apri una cartella o trascina qui file / cartelle Markdown.
+                {tr("Open a folder, or drop Markdown files / folders here.", "Apri una cartella o trascina qui file / cartelle Markdown.")}
               </p>
             )}
           </nav>

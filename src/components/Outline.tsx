@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { tr } from "../i18n";
 
 type Props = {
   root: () => HTMLElement | null; // documento della scheda attiva
@@ -41,6 +42,6 @@ export default function Outline({ root, token }: Props) {
           ))}
         </ul>
       ) : (
-        <p className="p-3 text-zinc-500">Nessun titolo nel documento aperto.</p>
+        <p className="p-3 text-zinc-500">{tr("No headings in the open document.", "Nessun titolo nel documento aperto.")}</p>
       );
 }

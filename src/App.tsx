@@ -20,6 +20,7 @@ import Sidebar, { type SidebarTab } from "./components/Sidebar";
 import Workspace, { zoneAt, activeArticle, track, DIVIDER } from "./components/Workspace";
 import FindBar from "./components/FindBar";
 import QuickOpen from "./components/QuickOpen";
+import { tr } from "./i18n";
 
 // Sessione salvata ad ogni modifica e ripristinata all'avvio: cartella, schede, colonne,
 // file in modifica e bozze non salvate (chiudere l'app non perde mai il lavoro).
@@ -50,6 +51,8 @@ function loadSession(): Session {
 
 const WIDTHS = { Stretta: "40rem", Normale: "48rem", Larga: "64rem", Piena: "100%" } as const;
 type Width = keyof typeof WIDTHS;
+// le chiavi restano in italiano: sono già salvate nelle preferenze di chi usa l'app
+const WIDTH_EN: Record<Width, string> = { Stretta: "Narrow", Normale: "Normal", Larga: "Wide", Piena: "Full" };
 // Preferenze di interfaccia: lettura + colonna sinistra.
 type Ui = { size: number; width: Width; sidebar: boolean; sidebarWidth: number; sidebarTab: SidebarTab };
 const defaultUi: Ui = { size: 16, width: "Normale", sidebar: true, sidebarWidth: 260, sidebarTab: "outline" };
@@ -111,7 +114,10 @@ export default function App() {
       localStorage.session = JSON.stringify({ root, layout, drafts, bases, editing } satisfies Session);
     } catch {
       // quota di localStorage superata (bozze molto grandi): l'app continua, ma va detto
-      setError("Sessione troppo grande per essere salvata: salva i file modificati (Ctrl+S) per non perdere le bozze.");
+      setError(tr(
+          "Session too large to be stored: save your modified files (Ctrl+S) so you don't lose the drafts.",
+          "Sessione troppo grande per essere salvata: salva i file modificati (Ctrl+S) per non perdere le bozze.",
+        ));
     }
   }, [root, layout, drafts, bases, editing]);
 
@@ -174,8 +180,8 @@ export default function App() {
   async function closeFile(group: number, path: string) {
     const elsewhere = groups.some((g, i) => i !== group && g.tabs.includes(path));
     if (!elsewhere && dirty(path)) {
-      const ok = await ask(`"${fileName(path)}" ha modifiche non salvate. Chiuderlo e perderle?`, {
-        title: "Modifiche non salvate",
+      const ok = await ask(tr(`"${fileName(path)}" has unsaved changes. Close it and lose them?`, `"${fileName(path)}" ha modifiche non salvate. Chiuderlo e perderle?`), {
+        title: tr("Unsaved changes", "Modifiche non salvate"),
         kind: "warning",
       });
       if (!ok) return;
@@ -194,8 +200,11 @@ export default function App() {
       const disk = await readMarkdownFile(path).catch(() => null); // file sparito: lo si ricrea
       if (disk !== null && path in bases && hash(disk) !== bases[path] && disk !== drafts[path]) {
         const ok = await ask(
-          `"${fileName(path)}" è stato modificato da un altro programma dopo l'inizio delle tue modifiche. Sovrascriverlo con la tua versione?\n\nPer tenere quella su disco: annulla e chiudi la scheda senza salvare.`,
-          { title: "File cambiato su disco", kind: "warning" },
+          tr(
+            `"${fileName(path)}" was changed by another program after you started editing. Overwrite it with your version?\n\nTo keep the one on disk: cancel, then close the tab without saving.`,
+            `"${fileName(path)}" è stato modificato da un altro programma dopo l'inizio delle tue modifiche. Sovrascriverlo con la tua versione?\n\nPer tenere quella su disco: annulla e chiudi la scheda senza salvare.`,
+          ),
+          { title: tr("File changed on disk", "File cambiato su disco"), kind: "warning" },
         );
         if (!ok) return;
       }
@@ -205,7 +214,7 @@ export default function App() {
       setBases(({ [path]: _, ...rest }) => rest);
       setError(null);
     } catch (e) {
-      setError(`Salvataggio non riuscito: ${e}`);
+      setError(`${tr("Could not save", "Salvataggio non riuscito")}: ${e}`);
     }
   }
 
@@ -235,15 +244,15 @@ export default function App() {
   async function checkUpdate() {
     const u = await check().catch(() => null);
     if (!u) return;
-    const ok = await ask(`È disponibile la versione ${u.version}. Installarla ora? L'app si riavvierà.`, {
-      title: "Aggiornamento disponibile",
+    const ok = await ask(tr(`Version ${u.version} is available. Install it now? The app will restart.`, `È disponibile la versione ${u.version}. Installarla ora? L'app si riavvierà.`), {
+      title: tr("Update available", "Aggiornamento disponibile"),
     });
     if (!ok) return;
     try {
       await u.downloadAndInstall(); // le bozze sono già in localStorage: il riavvio non perde nulla
       await relaunch();
     } catch (e) {
-      setError(`Aggiornamento non riuscito: ${e}`);
+      setError(`${tr("Update failed", "Aggiornamento non riuscito")}: ${e}`);
     }
   }
 
@@ -394,7 +403,7 @@ export default function App() {
         <header className="flex items-center gap-1 border-b border-zinc-200 px-4 py-2 text-sm dark:border-zinc-800">
           <button
             onClick={() => setUi((u) => ({ ...u, sidebar: !u.sidebar }))}
-            aria-label="Mostra/nascondi colonna laterale"
+            aria-label={tr("Show/hide sidebar", "Mostra/nascondi colonna laterale")}
             aria-pressed={ui.sidebar}
             title="Ctrl+B"
             className={btn}
@@ -402,42 +411,42 @@ export default function App() {
             ☰
           </button>
           <span className="mr-auto truncate text-zinc-500" title={focused ?? undefined}>
-            {focused ?? "Nessun file aperto"}
+            {focused ?? tr("No file open", "Nessun file aperto")}
           </span>
           {focused && dirty(focused) && (
             <button onClick={() => save(focused)} className={`${btn} font-medium text-sky-600`} title="Ctrl+S">
-              Salva
+              {tr("Save", "Salva")}
             </button>
           )}
           {focused && (
             <button onClick={() => toggleEdit(focused)} className={btn} title="Ctrl+E">
-              {editing.includes(focused) ? "📖 Leggi" : "✏️ Modifica"}
+              {editing.includes(focused) ? `📖 ${tr("Read", "Leggi")}` : `✏️ ${tr("Edit", "Modifica")}`}
             </button>
           )}
           {focused && (
-            <button onClick={printDoc} className={btn} aria-label="Stampa o salva PDF" title="Stampa / PDF (Ctrl+Maiusc+P)">
+            <button onClick={printDoc} className={btn} aria-label={tr("Print or save PDF", "Stampa o salva PDF")} title={tr("Print / PDF (Ctrl+Shift+P)", "Stampa / PDF (Ctrl+Maiusc+P)")}>
               🖨️
             </button>
           )}
-          <button onClick={() => zoom(ui.size - 1)} className={btn} aria-label="Testo più piccolo" title="Ctrl+-">
+          <button onClick={() => zoom(ui.size - 1)} className={btn} aria-label={tr("Smaller text", "Testo più piccolo")} title="Ctrl+-">
             A−
           </button>
-          <button onClick={() => zoom(ui.size + 1)} className={btn} aria-label="Testo più grande" title="Ctrl+=">
+          <button onClick={() => zoom(ui.size + 1)} className={btn} aria-label={tr("Larger text", "Testo più grande")} title="Ctrl+=">
             A+
           </button>
           <select
             value={ui.width}
             onChange={(e) => setUi({ ...ui, width: e.target.value as Width })}
-            aria-label="Larghezza del testo"
+            aria-label={tr("Text width", "Larghezza del testo")}
             className="rounded-md bg-transparent px-1 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             {Object.keys(WIDTHS).map((w) => (
-              <option key={w} className="bg-white dark:bg-zinc-900">
-                {w}
+              <option key={w} value={w} className="bg-white dark:bg-zinc-900">
+                {tr(WIDTH_EN[w as Width], w)}
               </option>
             ))}
           </select>
-          <button onClick={() => setDark(!dark)} aria-label="Cambia tema" className={btn}>
+          <button onClick={() => setDark(!dark)} aria-label={tr("Toggle theme", "Cambia tema")} className={btn}>
             {dark ? "☀️" : "🌙"}
           </button>
         </header>

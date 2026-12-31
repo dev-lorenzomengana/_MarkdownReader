@@ -1,6 +1,7 @@
 import { Component, useRef, type ReactNode } from "react";
 import type { Group, Layout, Zone } from "../layout";
 import MarkdownView from "./MarkdownView";
+import { tr } from "../i18n";
 
 type Props = {
   layout: Layout;
@@ -78,7 +79,7 @@ class Boundary extends Component<{ token: string; children: ReactNode }, { error
     return this.state.error === null ? (
       this.props.children
     ) : (
-      <pre className="whitespace-pre-wrap p-8 text-sm text-red-600">Impossibile mostrare il documento: {this.state.error}</pre>
+      <pre className="whitespace-pre-wrap p-8 text-sm text-red-600">{tr("Cannot display the document", "Impossibile mostrare il documento")}: {this.state.error}</pre>
     );
   }
 }
@@ -147,7 +148,7 @@ export default function Workspace(p: Props) {
     const key = `${g.id}|${path}`; // id del gruppo, non l'indice: chiudere un altro gruppo non rimonta questo
     const view =
       text === undefined ? (
-        <p className="p-8 text-zinc-400">Caricamento…</p>
+        <p className="p-8 text-zinc-400">{tr("Loading…", "Caricamento…")}</p>
       ) : (
         <Boundary token={text}>
           <MarkdownView content={text} path={path!} onLink={(href) => p.onLink(href, path!, gi)} />
@@ -182,7 +183,7 @@ export default function Workspace(p: Props) {
               >
                 {fileName(t).replace(/\.(md|markdown)$/i, "")}
                 <button
-                  aria-label={`Chiudi ${fileName(t)}`}
+                  aria-label={`${tr("Close", "Chiudi")} ${fileName(t)}`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => p.onClose(gi, t)}
                   className={`w-5 rounded leading-none hover:bg-zinc-200 dark:hover:bg-zinc-700 ${
@@ -207,7 +208,7 @@ export default function Workspace(p: Props) {
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {path === null ? (
             <div className="flex h-full items-center justify-center text-zinc-400">
-              Trascina qui un file .md o una cartella
+              {tr("Drop a .md file or a folder here", "Trascina qui un file .md o una cartella")}
             </div>
           ) : p.editing.includes(path) && text !== undefined ? (
             // Modifica: sorgente a sinistra, anteprima live a destra
@@ -217,7 +218,7 @@ export default function Workspace(p: Props) {
                 value={text}
                 onChange={(e) => p.onEdit(path, e.target.value)}
                 spellCheck={false}
-                aria-label={`Sorgente di ${fileName(path)}`}
+                aria-label={`${tr("Source of", "Sorgente di")} ${fileName(path)}`}
                 className="h-full resize-none border-r border-zinc-200 bg-zinc-50 p-6 font-mono text-sm leading-relaxed outline-none dark:border-zinc-800 dark:bg-zinc-900"
               />
               <div {...keepScroll(key)} className="overflow-y-auto">

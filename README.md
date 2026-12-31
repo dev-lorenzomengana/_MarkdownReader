@@ -2,7 +2,7 @@
 
 A lightweight, open source desktop Markdown reader built with Tauri v2, Rust, React, TypeScript and Tailwind.
 
-> The interface is currently in Italian. Translations are welcome (see [Contributing](#contributing)).
+> The interface is in English, and in Italian on Italian systems. Other languages are welcome: the texts go through `tr()` in `src/i18n.ts`.
 
 ## Features
 

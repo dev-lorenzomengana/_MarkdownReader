@@ -8,6 +8,7 @@ import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { tr } from "../i18n";
 
 type Props = {
   content: string;
@@ -52,8 +53,8 @@ export default function MarkdownView({ content, path, onLink }: Props) {
         remarkRehypeOptions={{
           handlers: { yaml: (_: unknown, node: { value: string }) => yamlBlock(node.value) },
           clobberPrefix: "", // il prefisso "user-content-" sugli id lo mette già rehype-sanitize
-          footnoteLabel: "Note",
-          footnoteBackLabel: (i: number) => `Torna al riferimento ${i + 1}`,
+          footnoteLabel: tr("Footnotes", "Note"),
+          footnoteBackLabel: (i: number) => `${tr("Back to reference", "Torna al riferimento")} ${i + 1}`,
         }}
         components={{
           // Un click su un link non deve mai far navigare via la webview dell'app.

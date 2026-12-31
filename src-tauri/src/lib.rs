@@ -56,7 +56,7 @@ fn walk(dir: &Path) -> Vec<FileNode> {
 async fn list_markdown_files(dir: String) -> Result<Vec<FileNode>, String> {
     let p = Path::new(&dir);
     if !p.is_dir() {
-        return Err(format!("Non è una cartella: {dir}"));
+        return Err(format!("Not a folder: {dir}"));
     }
     Ok(walk(p))
 }
@@ -65,7 +65,7 @@ async fn list_markdown_files(dir: String) -> Result<Vec<FileNode>, String> {
 async fn read_markdown_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
     if !is_markdown(p) {
-        return Err(format!("Non è un file Markdown: {path}"));
+        return Err(format!("Not a Markdown file: {path}"));
     }
     fs::read(p).map(|b| decode(&b)).map_err(|e| e.to_string())
 }
@@ -91,7 +91,7 @@ fn decode(b: &[u8]) -> String {
 async fn write_markdown_file(path: String, content: String) -> Result<(), String> {
     let p = Path::new(&path);
     if !is_markdown(p) {
-        return Err(format!("Non è un file Markdown: {path}"));
+        return Err(format!("Not a Markdown file: {path}"));
     }
     fs::write(p, content).map_err(|e| e.to_string())
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { findSpans } from "../find";
+import { tr } from "../i18n";
 
 type Props = {
   root: () => HTMLElement | null; // documento in cui cercare (scheda attiva)
@@ -66,16 +67,16 @@ export default function FindBar({ root, token, onClose }: Props) {
           if (e.key === "Enter") step(e.shiftKey ? -1 : 1);
           if (e.key === "Escape") onClose();
         }}
-        placeholder="Cerca nel documento"
-        aria-label="Cerca nel documento"
+        placeholder={tr("Find in document", "Cerca nel documento")}
+        aria-label={tr("Find in document", "Cerca nel documento")}
         className="w-56 bg-transparent px-1 py-0.5 outline-none"
       />
       <span className="w-14 text-right tabular-nums text-zinc-500">
         {q ? `${ranges.length ? i + 1 : 0}/${ranges.length}` : ""}
       </span>
-      <button onClick={() => step(-1)} aria-label="Precedente" className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">↑</button>
-      <button onClick={() => step(1)} aria-label="Successivo" className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">↓</button>
-      <button onClick={onClose} aria-label="Chiudi ricerca" className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">×</button>
+      <button onClick={() => step(-1)} aria-label={tr("Previous", "Precedente")} className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">↑</button>
+      <button onClick={() => step(1)} aria-label={tr("Next", "Successivo")} className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">↓</button>
+      <button onClick={onClose} aria-label={tr("Close search", "Chiudi ricerca")} className="rounded px-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">×</button>
     </div>
   );
 }
